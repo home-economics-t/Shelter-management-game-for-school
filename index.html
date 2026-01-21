@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>避難所運営シミュレーション - 公民館編</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { background: #f1f5f9; overflow: hidden; user-select: none; font-family: 'Helvetica Neue', Arial, sans-serif; }
+        .main-layout { display: flex; height: 100vh; width: 100vw; }
+        
+        /* 8x8 グリッド設定 */
+        #gym {
+            display: grid;
+            grid-template-columns: repeat(8, 1fr);
+            grid-template-rows: repeat(8, 1fr);
+            gap: 4px;
+            background: #94a3b8;
+            border: 6px solid #1e293b;
+            aspect-ratio: 1 / 1;
+            height: 85vh;
+            margin: auto;
+        }
+        .cell {
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+        }
+        .cell:hover { background: #f8fafc; }
+
+        /* カードデザイン（色分けなし） */
+        .card-ui {
+            border: 2px solid #334155;
+            background: #ffffff;
+            text-align: center;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            line-height: 1.2;
+            width: 100%; height: 100%;
+        }
+        .card-in-box { width: 110px; height: 70px; font-size: 11px; cursor: pointer; border-radius: 6px; flex-shrink: 0; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        .card-in-gym { font-size: 10px; padding: 2px; font-weight: bold; }
+
+        .selected-item { outline: 5px solid #3b82f6; outline-offset: -2px; z-index: 20; box-shadow: 0 0 15px rgba(59,130,246,0.6); }
+        
+        /* ブロック設定 */
+        .block-path { background: #475569 !important; color: white; border: none; }
+        .block-facility { background: #0f172a !important; color: white; border: none; font-weight: bold; }
+        .block-etc { background: #fffbeb !important; border: 2px dashed #d97706; color: #92400e; }
+
+        #waitingZone {
+            display: flex; flex-wrap: wrap; gap: 10px; min-height: 120px; padding: 12px;
+            background: #e2e8f0; border: 2px inset #cbd5e1; border-radius: 10px; overflow-y: auto;
+        }
+
+        .side-panel { width: 360px; background: white; border-left: 2px solid #e2e8f0; padding: 20px; display: flex; flex-direction: column; gap: 15px; }
+        
+        /* 自動モードのタイマー表示 */
+        #autoTimerBar { height: 4px; background: #3b82f6; width: 0%; transition: width linear; }
+    </style>
+</head>
+<body>
+
+<div id="startScreen" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900 p-4">
+    <div class="bg-white rounded-3xl p-10 max-w-lg w-full text-center shadow-2xl">
+        <h1 class="text-4xl font-black mb-6 text-slate-800">避難所運営ゲーム</h1>
+        <div class="bg-slate-50 p-6 rounded-2xl text-left text-slate-600 mb-8 space-y-3">
+            <p class="font-bold text-slate-800 underline">【公民館編】</p>
+            <p>● スペースは<b>8x8（64マス）</b>しかありません。</p>
+            <p>● 避難者は<b>50人</b>。通路を確保しながら全員入れられるか？</p>
+            <p>● 途中で発生するイベントには、クリックで即座に対応を。</p>
+        </div>
+        <button id="startBtn" class="bg-blue-600 text-white w-full py-5 rounded-2xl text-2xl font-black hover:bg-blue-700 transform active:scale-95 transition">ゲーム開始</button>
+    </div>
+</div>
+
+<div class="main-layout">
+    <!-- 左：体育館 -->
+    <div class="flex-1 flex flex-col p-6 bg-slate-100">
+        <div class="flex justify-between items-end mb-4">
+            <div>
+                <h2 class="text-2xl font-black text-slate-800">避難所運営ゲーム～公民館編～</h2>
+                <p class="text-xs text-slate-500 font-bold">※先生の指示を聞いて、状況に応じた運営をしましょう</p>
+            </div>
+            <div id="statusInfo" class="text-lg font-black text-blue-600 bg-white px-6 py-2 rounded-full shadow-sm border-2 border-blue-100">
+                受付: 0 / 50
+            </div>
+        </div>
+        <div id="gym"></div>
+    </div>
+
+    <!-- 右：操作 -->
+    <div class="side-panel">
+        <section class="bg-blue-50 p-4 rounded-2xl border-2 border-blue-100">
+            <div class="flex justify-between items-center mb-2">
+                <h3 class="font-black text-blue-800">1. 受付（待機）</h3>
+                <button id="nextBtn" class="bg-blue-600 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-lg hover:bg-blue-700">次を呼ぶ</button>
+            </div>
+            
+            <!-- 自動読み上げ設定 -->
+            <div class="flex items-center gap-2 mb-3 bg-white p-2 rounded-lg border border-blue-200">
+                <input type="checkbox" id="autoMode" class="w-5 h-5 cursor-pointer">
+                <label for="autoMode" class="text-xs font-bold cursor-pointer select-none">自動モード</label>
+                <input type="number" id="autoInterval" value="5" min="2" max="30" class="w-12 text-center border rounded text-xs p-1">
+                <span class="text-[10px] font-bold">秒</span>
+            </div>
+            <div class="w-full bg-blue-200 rounded-full h-1 mb-3 overflow-hidden">
+                <div id="autoTimerBar"></div>
+            </div>
+
+            <div id="waitingZone"></div>
+        </section>
+
+        <section>
+            <h3 class="font-black text-slate-800 mb-2 border-l-4 border-slate-800 pl-2">2. 設備</h3>
+            <div class="flex flex-wrap gap-2">
+                <div class="card-ui block-path card-in-box h-12" onclick="selectFromPalette(this, 'path')">通路</div>
+                <div class="card-ui block-facility card-in-box h-12" onclick="selectFromPalette(this, 'entrance')">入口/トイレ</div>
+                <div class="card-ui block-etc card-in-box h-12" onclick="selectFromPalette(this, 'etc')">受付・荷物</div>
+            </div>
+        </section>
+
+        <section class="flex-1 flex flex-col">
+            <h3 class="font-black text-slate-800 mb-2 border-l-4 border-red-600 pl-2">3. アクション</h3>
+            <button id="deleteBtn" class="w-full py-3 mb-4 border-2 border-red-500 text-red-600 rounded-xl font-bold transition" onclick="toggleDeleteMode()">
+                🗑️ 設備を消去する
+            </button>
+            <div id="eventLog" class="flex-1 bg-slate-50 rounded-xl p-3 text-[10px] text-slate-500 overflow-y-auto border-2 border-dashed border-slate-200">
+                <div class="font-bold mb-1 border-b pb-1">対応履歴</div>
+            </div>
+        </section>
+    </div>
+</div>
+
+<script>
+// --- カードリスト (50項目) ---
+const CARD_LIST = [
+    "市川家4人/父・語気が強い", "市川家4人/姉15歳・発熱あり", "市川家4人/母・不安げ", "市川家4人/弟5歳",
+    "佐藤さん1人/80代・足が不自由", "イベント\n「入口が寒い」と苦情", "田中家3人/母・乳児連れ(3ヶ月)", "田中家3人/父・荷物多め",
+    "田中家3人/祖母・耳が遠い", "イベント\n「授乳室はどこ？」", "鈴木家2人/夫婦・夫が車椅子", "鈴木家2人/妻・介護中",
+    "高橋さん1人/独居・パニック障害", "イベント\n「ペット(犬)連れ」到着", "リカルドさん2人/ブラジル・日本語不可", "リカルドさん2人/妻・少し日本語可",
+    "小林家3人/父・重い持病あり", "小林家3人/母・付き添い", "小林家3人/息子・反抗期", "イベント\n「車中泊にしたい」相談",
+    "伊藤さん1人/女性・一人暮らし・不安", "渡辺家5人/祖父・認知症あり", "渡辺家5人/祖母", "渡辺家5人/父母・疲労困憊",
+    "渡辺家5人/娘・不機嫌", "イベント\n「声がうるさい」苦情", "山本さん1人/男性・酒の臭いがする", "中村さん1人/女性・妊娠8ヶ月",
+    "イベント\n「配給(パン)到着」", "松本家2人/若夫婦・ボランティア希望", "松本家2人/妻・看護師", "佐々木さん1人/視覚障害あり",
+    "イベント\n「発熱した姉の容体悪化」", "井上家3人/父・自治会長", "井上家3人/母・テキパキ", "井上家3人/娘",
+    "イベント\n「場所を変えてほしい」", "木村さん1人/男性・スマホ充電トラブル", "林さん1人/女性・アレルギーあり", "イベント\n「炊き出しの準備開始」",
+    "斎藤家2人/大学生兄・中学生妹", "イベント\n「ボランティア受付開始」", "阿部さん1人/高齢者・持病薬切れる", "森さん1人/男性・大声で独り言",
+    "イベント\n「トイレ清掃当番決め」", "池田さん1人/女性・潔癖症で困惑", "橋本家3人/父・母・幼児", "イベント\n「明日の予定アナウンス」",
+    "山崎さん1人/男性・建設業(力仕事可)", "最終避難者\n(身元不明の高齢男性)"
+];
+
+let currentIndex = 0;
+let selectedMode = null; 
+let selectedElement = null; 
+let selectedData = null; 
+let autoTimer = null;
+
+const gym = document.getElementById("gym");
+const waitingZone = document.getElementById("waitingZone");
+const nextBtn = document.getElementById("nextBtn");
+const autoModeCheckbox = document.getElementById("autoMode");
+const autoIntervalInput = document.getElementById("autoInterval");
+const autoTimerBar = document.getElementById("autoTimerBar");
+const eventLog = document.getElementById("eventLog");
+
+// グリッド初期化 (8x8)
+function initGym() {
+    gym.innerHTML = "";
+    for (let i = 0; i < 64; i++) {
+        const cell = document.createElement("div");
+        cell.className = "cell";
+        cell.onclick = () => onCellClick(cell);
+        gym.appendChild(cell);
+    }
+}
+
+// 選択リセット
+function clearSelection() {
+    document.querySelectorAll('.selected-item').forEach(el => el.classList.remove('selected-item'));
+    document.getElementById('deleteBtn').classList.remove('bg-red-500', 'text-white');
+    selectedMode = null; selectedElement = null; selectedData = null;
+}
+
+function selectFromPalette(el, type) {
+    const active = el.classList.contains('selected-item');
+    clearSelection();
+    if (!active) {
+        selectedMode = 'palette';
+        selectedData = { type, text: el.innerText };
+        el.classList.add('selected-item');
+    }
+}
+
+function toggleDeleteMode() {
+    const active = selectedMode === 'delete';
+    clearSelection();
+    if (!active) {
+        selectedMode = 'delete';
+        document.getElementById('deleteBtn').classList.add('bg-red-500', 'text-white');
+    }
+}
+
+function onCellClick(cell) {
+    const existing = cell.firstElementChild;
+
+    if (selectedMode === 'delete') {
+        if (existing && !existing.dataset.person) cell.innerHTML = "";
+        return;
+    }
+
+    if (!selectedMode && existing) {
+        selectedMode = 'move';
+        selectedElement = existing;
+        existing.classList.add('selected-item');
+        return;
+    }
+
+    if (selectedMode && !existing) {
+        if (['place-new', 'move'].includes(selectedMode)) {
+            const card = selectedElement;
+            card.classList.remove('selected-item');
+            card.classList.replace('card-in-box', 'card-in-gym');
+            cell.appendChild(card);
+            clearSelection();
+        } else if (selectedMode === 'palette') {
+            const b = document.createElement("div");
+            b.className = "card-ui card-in-gym";
+            b.innerText = selectedData.text;
+            if (selectedData.type === 'path') b.classList.add('block-path');
+            else if (['entrance', 'toilet'].includes(selectedData.type)) b.classList.add('block-facility');
+            else b.classList.add('block-etc');
+            cell.appendChild(b);
+        }
+    } else {
+        clearSelection();
+    }
+}
+
+// カード生成
+function spawnNextCard() {
+    if (currentIndex >= CARD_LIST.length) {
+        stopAutoMode();
+        return;
+    }
+    
+    const text = CARD_LIST[currentIndex];
+    const card = document.createElement("div");
+    card.className = "card-ui card-in-box";
+    card.innerText = text;
+
+    if (text.includes("イベント")) {
+        card.classList.add('bg-red-50', 'border-red-500', 'text-red-700', 'font-bold');
+        card.onclick = (e) => {
+            e.stopPropagation();
+            eventLog.innerHTML += `<div>・${text.replace('\n', ' ')}</div>`;
+            eventLog.scrollTop = eventLog.scrollHeight;
+            card.remove();
+        };
+    } else {
+        card.dataset.person = "true";
+        card.onclick = (e) => {
+            e.stopPropagation();
+            const active = card.classList.contains('selected-item');
+            clearSelection();
+            if (!active) {
+                selectedMode = 'place-new';
+                selectedElement = card;
+                card.classList.add('selected-item');
+            }
+        };
+    }
+    
+    waitingZone.appendChild(card);
+    currentIndex++;
+    document.getElementById("statusInfo").innerText = `受付: ${currentIndex} / 50`;
+    waitingZone.scrollTop = waitingZone.scrollHeight;
+
+    if (autoModeCheckbox.checked) startTimerAnim();
+}
+
+// 自動モード管理
+function startTimerAnim() {
+    const sec = parseInt(autoIntervalInput.value);
+    autoTimerBar.style.transition = 'none';
+    autoTimerBar.style.width = '0%';
+    setTimeout(() => {
+        autoTimerBar.style.transition = `width ${sec}s linear`;
+        autoTimerBar.style.width = '100%';
+    }, 10);
+
+    clearTimeout(autoTimer);
+    autoTimer = setTimeout(spawnNextCard, sec * 1000);
+}
+
+function stopAutoMode() {
+    clearTimeout(autoTimer);
+    autoTimerBar.style.transition = 'none';
+    autoTimerBar.style.width = '0%';
+}
+
+autoModeCheckbox.onchange = () => {
+    if (autoModeCheckbox.checked) spawnNextCard();
+    else stopAutoMode();
+};
+
+nextBtn.onclick = () => {
+    stopAutoMode();
+    autoModeCheckbox.checked = false;
+    spawnNextCard();
+};
+
+document.getElementById("startBtn").onclick = () => {
+    document.getElementById("startScreen").classList.add('hidden');
+    initGym();
+};
+</script>
+</body>
+</html>
